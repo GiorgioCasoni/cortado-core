@@ -65,16 +65,21 @@ def add_final_state(
 
     final_places: Set[PetriNet.Place] = set(fm.keys())
 
+    """
     tr = PetriNet.Transition(preset=final_places, name="tr", label="tr")
     tp = PetriNet.Place(preset={tr}, name="pr", label="pr")
+    """
+
+    tr = PetriNet.Transition(name="tr", label="tr")
+    tp = PetriNet.Place(name="pr")
+
+    net.places.add(tp)
+    net.transitions.add(tr)
 
     for fp in final_places:
         add_arc_from_to(fp, tr, net)
 
     add_arc_from_to(tr, tp, net)
-
-    net.places.add(tp)
-    net.transitions.add(tr)
 
     cost_function.update({tr: 0})
 

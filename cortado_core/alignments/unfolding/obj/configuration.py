@@ -1,5 +1,35 @@
 import functools
 
+def _transition_id(t):
+    # Usa label se presente, altrimenti name; fallback su repr/id
+    return str(getattr(t, "label", None) or getattr(t, "name", None) or repr(t) or id(t))
+
+def _pv_key(pv):
+    """
+    Converte il 'Parikh vector' o struttura confrontata in una forma ordinabile e stabile.
+    Supporta i casi più comuni: dict/Counter, list/tuple di transition, list/tuple di coppie, ecc.
+    """
+    # Caso 1: mapping Transition -> count (Counter/dict)
+    if hasattr(pv, "items"):
+        items = [(_transition_id(k), int(v)) for k, v in pv.items()]
+        return tuple(sorted(items))
+
+    # Caso 2: sequenza
+    if isinstance(pv, (list, tuple)):
+        out = []
+        for x in pv:
+            # coppia tipo (Transition, count) o simili
+            if isinstance(x, (list, tuple)) and len(x) == 2:
+                a, b = x
+                # se a è una transition (o simile), trasformala
+                out.append((_transition_id(a), str(b)))
+            else:
+                out.append(_transition_id(x))
+        return tuple(out)
+
+    # Fallback: stringa
+    return (str(pv),)
+
 class Configuration(set):
     def __init__(self, events=None, total_cost=None, h=None):
         super().__init__()
@@ -32,11 +62,23 @@ class Configuration(set):
     @h.setter
     def h(self, value):
         self._h = value
+    
 
     def compute_and_compare_parikh_vector(self, other):
+        """
         pv1 = sorted(list(map(lambda e: e.mapped_transition, self.events)))
         pv2 = sorted(list(map(lambda e: e.mapped_transition, other.events)))
-        return pv1 < pv2
+        return _pv_key(pv1) < _pv_key(pv2)
+        """
+        pv1 = sorted(
+            (e.mapped_transition for e in self.events),
+            key=lambda t: str(getattr(t, "label", None) or getattr(t, "name", None) or id(t))
+        )
+        pv2 = sorted(
+            (e.mapped_transition for e in self.events),
+            key=lambda t: str(getattr(t, "label", None) or getattr(t, "name", None) or id(t))
+        )
+        return _pv_key(pv1) < _pv_key(pv2)
 
     def __lt__(self, other):
 

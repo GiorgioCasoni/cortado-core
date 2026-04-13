@@ -23,13 +23,14 @@ from cortado_core.alignments.unfolding.constants import TIMEOUT
 from cortado_core.alignments.unfolding.variants import Variant
 from cortado_core.utils.constants import PartialOrderMode
 from cortado_core.utils.petri_net_utils import get_partial_trace_net_from_trace
+from tqdm import tqdm
 
 import signal
 from pm4py.objects.petri_net.exporter import exporter as pn_exporter
 
 header = ['variant', 'trace_idx', 'trace_length', 'time_taken', 'time_taken_potext', 'queued_events', 'visited_events', 'alignment_costs']
 
-
+"""
 # Define a timeout handler
 def timeout_handler(signum, frame):
     raise TimeoutError("Trace processing timed out")
@@ -39,6 +40,25 @@ timeout_duration = TIMEOUT
 
 # Register the timeout handler
 signal.signal(signal.SIGALRM, timeout_handler)
+"""
+# Define a timeout handler
+def timeout_handler(signum, frame):
+    raise TimeoutError("Trace processing timed out")
+
+# Set the timeout duration (in seconds)
+timeout_duration = TIMEOUT
+
+# Windows compatibility: SIGALRM + alarm() are not available on Windows.
+USE_SIGALRM = hasattr(signal, "SIGALRM") and os.name != "nt"
+
+# Register the timeout handler only if supported
+if USE_SIGALRM:
+    signal.signal(signal.SIGALRM, timeout_handler)
+else:
+    # On Windows we disable SIGALRM-based timeouts.
+    # The code will run without this timeout mechanism.
+    pass
+
 
 
 def main():
@@ -127,8 +147,9 @@ def main():
 def process_trace(trace_idx, trace, model_net, model_im, model_fm, with_heuristic, improved, variant):
     try:
         # Set the alarm
-        signal.alarm(timeout_duration)
-
+        #signal.alarm(timeout_duration)
+        if USE_SIGALRM:
+            signal.alarm(timeout_duration)
         # build trace net
         net, im, fm = get_partial_trace_net_from_trace(trace, PartialOrderMode.REDUCTION, False)
 
@@ -165,7 +186,9 @@ def process_trace(trace_idx, trace, model_net, model_im, model_fm, with_heuristi
 
     finally:
         # Disable the alarm
-        signal.alarm(0)
+        #signal.alarm(0)
+        if USE_SIGALRM:
+            signal.alarm(0)
 
 
 @click.command()
@@ -210,8 +233,25 @@ def compute_unfolding_based_alignments(path: str, log: str, model: str, variant:
 
         writer = csv.writer(output)
 
-        for trace_idx, trace in enumerate(event_log, 1):
+        """for trace_idx, trace in enumerate(event_log, 1):
             result = process_trace(trace_idx, trace, model_net, model_im, model_fm, with_heuristic, improved, variant)
+            writer.writerow(result)"""
+        
+        total = len(event_log)
+        pbar = tqdm(
+            enumerate(event_log, 1),
+            total=total,
+            desc=f"Unfolding alignments (v{variant})",
+            unit="trace",
+            dynamic_ncols=True
+        )
+
+        for trace_idx, trace in pbar:
+            result = process_trace(
+                trace_idx, trace,
+                model_net, model_im, model_fm,
+                with_heuristic, improved, variant
+            )
             writer.writerow(result)
 
         print(f'completed for model={model}, closing file')

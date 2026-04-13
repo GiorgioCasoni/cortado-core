@@ -17,7 +17,43 @@ from cortado_core.alignments.unfolding.utils import (
     UnfoldingAlignmentResult,
 )
 from cortado_core.utils.constants import SKIP
+from pm4py.objects.petri_net.obj import PetriNet
+from pm4py.objects.petri_net.utils import petri_utils
+import os 
 
+
+# Heartbeat control:
+#   CORTADO_HEARTBEAT_S <= 0  => disabilitato
+#   CORTADO_HEARTBEAT_S > 0   => stampa ogni N secondi
+HEARTBEAT_EVERY_S = float(os.getenv("CORTADO_HEARTBEAT_S", "0"))
+
+
+
+
+#print("[DEBUG] LOADED unfold.py from:", __file__, flush=True)
+
+# --- PM4Py compatibility layer (older versions do not expose .preset/.postset) ---
+if not hasattr(PetriNet.Transition, "preset"):
+    PetriNet.Transition.preset = property(lambda self: set(petri_utils.pre_set(self)))
+if not hasattr(PetriNet.Transition, "postset"):
+    PetriNet.Transition.postset = property(lambda self: set(petri_utils.post_set(self)))
+
+if not hasattr(PetriNet.Place, "preset"):
+    PetriNet.Place.preset = property(lambda self: set(petri_utils.pre_set(self)))
+if not hasattr(PetriNet.Place, "postset"):
+    PetriNet.Place.postset = property(lambda self: set(petri_utils.post_set(self)))
+# -------------------------------------------------------------------------------
+
+# --- Ordering compatibility: PM4Py Transition objects are not orderable in Python 3 ---
+def _t_key(t):
+    # usa label se esiste, altrimenti name; fallback su id per stabilità
+    lbl = getattr(t, "label", None)
+    name = getattr(t, "name", None)
+    return (str(lbl) if lbl is not None else str(name), id(t))
+
+if not hasattr(PetriNet.Transition, "__lt__"):
+    PetriNet.Transition.__lt__ = lambda self, other: _t_key(self) < _t_key(other)
+# ------------------------------------------------------------------------------------
 
 class UnfoldingAlgorithm:
     def __init__(
@@ -380,9 +416,25 @@ class UnfoldingAlgorithm:
 
         self._init_search()
 
+        last_print = time.time()
+
         while self.queue:
             e: BranchingProcess.OccurrenceNet.Event = heapq.heappop(self.queue)
             self.visited += 1
+
+
+
+            # HEARTBEAT ogni 5 secondi (se abilitato)
+            if HEARTBEAT_EVERY_S > 0:
+                now = time.time()
+                if now - last_print > HEARTBEAT_EVERY_S:
+                    print(
+                        f"[HEARTBEAT] visited={self.visited} | queued={len(self.queue)} | cutoffs={len(self.cutoffs)}",
+                        flush=True
+                    )
+                    last_print = now
+            
+            t0 = time.time()
 
             # if cost of path already exceeded, no need to extend, cutoff
             if (
@@ -413,6 +465,10 @@ class UnfoldingAlgorithm:
 
                 if self.is_cutoff(e):
                     self.cutoffs.add(e)
+            
+            """dt = time.time() - t0
+            if dt > 2:  # stampa solo eventi lenti
+                print(f"[SLOW EVENT] event {e.name} took {dt:.2f}s", flush=True)"""
 
         elapsed_time = time.time() - self.start_time
 
